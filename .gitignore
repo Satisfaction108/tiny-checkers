@@ -2,4 +2,6 @@ ikit/
 .state/
 .state2/
 tools/
+__pycache__/
+*.pyc
 *.log
