@@ -1,0 +1,5 @@
+ikit/
+.state/
+.state2/
+tools/
+*.log
