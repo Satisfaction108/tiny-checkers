@@ -11,6 +11,12 @@ for s in range(32):
             a, b = a + dr, b + df
             if 0 <= a < 8 and 0 <= b < 8:
                 JM[s][d] = a * 4 + (b >> 1)
+CA = [[-1] * 32 for _ in range(32)]
+for s in range(32):
+    for d in range(4):
+        l = JM[s][d]
+        if l >= 0:
+            CA[s][l] = NB[s][d]
 FB, FW, AD = (0, 1), (2, 3), (0, 1, 2, 3)
 GL = {"b": 0xF0000000, "w": 15}
 
@@ -83,45 +89,39 @@ def put(bs, ws, ks, side, m):
         bs, t = bs & ~(1 << p[0]) | 1 << p[-1], ws
     else:
         ws, t = ws & ~(1 << p[0]) | 1 << p[-1], bs
-    for i in range(1, len(p)):
-        x = 1 << ((p[i] + p[i - 1]) >> 1)
+    for i in range(1, len(p) * (c > 0)):
+        x = 1 << CA[p[i - 1]][p[i]]
         if t & x:
             if side == "b":
                 ws &= ~x
             else:
                 bs &= ~x
             ks &= ~x
-    ks &= ~(1 << p[0])
-    if k:
-        ks |= 1 << p[-1]
+    if k or ks & (1 << p[0]):
+        ks = ks & ~(1 << p[0]) | 1 << p[-1]
     return bs, ws, ks
 
 
-P = [100 + (s >> 2) * 7 + (8 if s >> 2 == 2 else 0) + (14 if s >> 2 == 7 else 0)
-     + (6 if fil(s) in (2, 5) else 0) for s in range(32)]
-Q = [100 + (7 - s >> 2) * 7 + (8 if 7 - s >> 2 == 2 else 0) + (14 if s >> 2 == 0 else 0)
-     + (6 if fil(s) in (2, 5) else 0) for s in range(32)]
-K = [150 + min(s >> 2, 7 - s >> 2) * 14 + (6 if 1 < s >> 2 < 6 else 0) for s in range(32)]
+RM = [15 << (4 * r) for r in range(8)]
+CT = 0
+for s in range(32):
+    if abs(fil(s) - 3) < 2:
+        CT |= 1 << s
 MW = 99000
 
 
-def ev(bs, ws, ks, side):
-    v = n = 0
-    p = bs
-    while p:
-        b = p & -p
-        p ^= b
-        s = b.bit_length() - 1
-        v += K[s] if ks & b else P[s]
-        n += 1
-    p = ws
-    while p:
-        b = p & -p
-        p ^= b
-        s = b.bit_length() - 1
-        v -= K[31 - s] if ks & b else Q[s]
-        n += 1
-    v += (24 - n) * (2 if v > 0 else -2)
+def ev(bs, ws, ks, side, q):
+    bm = bs & ~ks
+    wm = ws & ~ks
+    v = 0
+    for r in range(8):
+        m = RM[r]
+        v += (bm & m).bit_count() * (100 + r * 4 + (5 if r == 0 else 0)) - (wm & RM[7 - r]).bit_count() * (100 + r * 4 + (5 if r == 0 else 0))
+    n = (bs | ws).bit_count()
+    v += ((bs & ks).bit_count() - (ws & ks).bit_count()) * 175
+    v += ((bs & CT & ks).bit_count() - (ws & CT & ks).bit_count()) * 5
+    v += (24 - n) * (3 if v > 0 else -3)
+    v += (40 - q) * (4 if v > 0 else -4)
     return v if side == "b" else -v
 
 
@@ -156,7 +156,7 @@ def sr(bs, ws, ks, side, q, g, ply, d, a, b, tt, kil, hist):
     if q >= 40 or g > 400:
         return 0
     if d <= 0 and not mv[0][1]:
-        return ev(bs, ws, ks, side)
+        return ev(bs, ws, ks, side, q)
     k = (bs, ws, ks, side, q >= 40)
     e = tt.get(k)
     if e and e[0] >= d:
@@ -201,28 +201,31 @@ def pick(bs, ws, ks, side, q, g, budget):
         return mv[0] if mv else None
     tt = {}
     kil = {}
-    hist = {}
     best = mv[0]
     tm = None
+    w = 60
     for d in range(1, 60):
+        a, b = -MW, MW
+        if d > 3:
+            a, b = -best_v - w, -best_v + w
         v = -MW - 1
         try:
             for i, m in enumerate(order(bs, ws, ks, side, mv, tm, kil, 0)):
                 t = put(bs, ws, ks, side, m)
-                if i:
-                    x = -sr(t[0], t[1], t[2], "w" if side == "b" else "b", 0 if m[1] else q + 1, g + 1, 1, d - 1,
-                           -v, -v + 1, tt, kil, hist)
-                    if v < x < MW:
-                        x = -sr(t[0], t[1], t[2], "w" if side == "b" else "b", 0 if m[1] else q + 1, g + 1, 1, d - 1,
-                               -MW, -v, tt, kil, hist)
+                sd = "w" if side == "b" else "b"
+                qq = 0 if m[1] else q + 1
+                if i == 0:
+                    x = -sr(t[0], t[1], t[2], sd, qq, g + 1, 1, d - 1, a, b, tt, kil, 0)
                 else:
-                    x = -sr(t[0], t[1], t[2], "w" if side == "b" else "b", 0 if m[1] else q + 1, g + 1, 1, d - 1,
-                           -MW, MW, tt, kil, hist)
+                    x = -sr(t[0], t[1], t[2], sd, qq, g + 1, 1, d - 1, -a - 1, -a, tt, kil, 0)
+                    if a < x < b:
+                        x = -sr(t[0], t[1], t[2], sd, qq, g + 1, 1, d - 1, -b, -x, tt, kil, 0)
                 if x > v:
                     v, best = x, m
                     tm = m[0]
         except Stop:
             return best
+        best_v = v
         if v > MW - 500 or v < -MW + 500:
             break
     return best
@@ -261,13 +264,9 @@ def main():
                 if c in "BW":
                     ks |= 1 << i
             ply = a["plies"]
-            n = 60000
-            if ply > 26:
-                n = 36000
-            if ply > 60:
-                n = 20000
+            n = 80000 if ply < 22 else 55000 if ply < 44 else 35000 if ply < 72 else 22000
             if int(q) > 12:
-                n = min(n, 24000)
+                n = min(n, 30000)
             a = post(rq, f, u.path + "/move", {"game": a["game"], "move": txt(pick(bs, ws, ks, side, int(q), ply, n))})
 
 
