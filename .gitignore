@@ -2,7 +2,7 @@ ikit/
 .state/
 .state2/
 tools/
-src/
+.freebuff/
 __pycache__/
 *.pyc
 *.log
